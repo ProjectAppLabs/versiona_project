@@ -486,14 +486,18 @@ def _object_storage_root(settings, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
-def _not_production(settings):
+def _not_production(settings, monkeypatch):
     """Never run the suite as production, whatever backend/.env says.
 
     IS_PRODUCTION is computed at import time from DJANGO_ENV, so the per-module
     `settings.DJANGO_ENV = 'test'` fixtures do not move it. Once the box carried
     a production .env it flipped to True and the seal signer began demanding a
     real SEAL_SIGNING_KEY_PATH instead of generating an ephemeral one.
+
+    The fake-data commands read the variable itself and refuse when nothing
+    declares it (core.fake_data_guard), so the suite declares it here.
     """
+    monkeypatch.setenv('DJANGO_ENV', 'test')
     settings.DJANGO_ENV = 'test'
     settings.IS_PRODUCTION = False
     # Fleet-contract switches: staging turns these off in its .env, which would

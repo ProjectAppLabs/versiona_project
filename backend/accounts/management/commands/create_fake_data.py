@@ -1,10 +1,9 @@
 from django.core.management import call_command
-from django.core.management.base import BaseCommand
 
-from core.fake_data_guard import add_allow_production_argument, refuse_on_production
+from core.fake_data_guard import FakeDataCommand
 
 
-class Command(BaseCommand):
+class Command(FakeDataCommand):
     """
     To generate fake data via console, run:
     python3 manage.py create_fake_data [numbers_of_records] (optional)
@@ -24,11 +23,8 @@ class Command(BaseCommand):
         parser.add_argument('number_of_records', type=int, nargs='?', default=None)
         parser.add_argument('--users', type=int, default=10)
         parser.add_argument('--scenario', type=str, default='')
-        add_allow_production_argument(parser)
 
     def handle(self, *args, **options):
-        refuse_on_production(options, 'create_fake_data')
-
         if options.get('scenario') == 'e2e':
             self._seed_e2e()
             return
@@ -39,7 +35,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS('==== Creating Fake Data ===='))
 
         self.stdout.write(self.style.SUCCESS('\n--- Creating Users ---'))
-        call_command('create_users', number_of_users=users)
+        call_command('create_users', number_of_users=users, allow_production=options['allow_production'])
 
         self.stdout.write(self.style.SUCCESS('\n==== Fake Data Creation Complete ===='))
 

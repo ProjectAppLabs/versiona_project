@@ -9,13 +9,14 @@ setup writes them as storageState cookies. Only meant for dev/CI seeds.
 import json
 
 from django.contrib.auth import get_user_model
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 from accounts.services.token_service import mint_token_pair
+from core.fake_data_guard import FakeDataCommand
 
 ALIASES = ('owner', 'admin', 'editor', 'reviewer', 'viewer')
 
 
-class Command(BaseCommand):
+class Command(FakeDataCommand):
     help = 'Print JWT tokens for the seeded E2E users as JSON'
 
     def handle(self, *args, **options):

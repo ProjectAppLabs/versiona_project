@@ -1,12 +1,12 @@
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 from django.db import DatabaseError
 from django.db.models.deletion import ProtectedError
 
 from accounts.models import User
-from core.fake_data_guard import add_allow_production_argument, refuse_on_production
+from core.fake_data_guard import FakeDataCommand
 
 
-class Command(BaseCommand):
+class Command(FakeDataCommand):
     help = 'Delete fake records from the database'
 
     """
@@ -32,12 +32,9 @@ class Command(BaseCommand):
             action='store_true',
             help='Confirm deletion of all fake data.',
         )
-        add_allow_production_argument(parser)
 
     def handle(self, *args, **options):
         from orgs.models import Organization
-
-        refuse_on_production(options, 'delete_fake_data')
 
         if not options.get('confirm'):
             raise CommandError('Deletion not confirmed. Re-run with --confirm.')

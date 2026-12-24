@@ -1,10 +1,10 @@
-from django.core.management.base import BaseCommand
 from faker import Faker
 
 from accounts.models import User
+from core.fake_data_guard import FakeDataCommand
 
 
-class Command(BaseCommand):
+class Command(FakeDataCommand):
     help = 'Create fake User records that follow Versiona business rules'
 
     """
