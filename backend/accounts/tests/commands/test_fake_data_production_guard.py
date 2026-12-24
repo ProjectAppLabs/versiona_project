@@ -1,54 +1,80 @@
-"""The fake-data commands must refuse a production-grade database.
+"""The fake-data commands run only where the environment says development or test.
 
-Regression for the 2026-08-02 finding: on the staging host the work clone IS the
-deployment, `backend/.env` sets DJANGO_ENV=production, and the repo's own
-documented E2E entrypoint ran `create_fake_data --scenario=e2e` against it with
-no override. The guard used to live only in the fake-data-refresh skill, so
-nothing stopped a harness — or a hand-typed command — from writing there.
+Staging is a published site and a missing DJANGO_ENV says nothing, so both refuse.
+``--allow-production`` is the deliberate way past it, and ``create_fake_data`` hands
+it to the steps it calls.
 """
 
+import importlib
+from pathlib import Path
+
 import pytest
+from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
+from accounts.models import User
+from core.fake_data_guard import FakeDataCommand
 
-@pytest.mark.django_db
-def test_create_fake_data_refuses_a_production_environment(settings):
-    """Catches: the E2E harness seeding owner@versiona.test into a live database."""
-    settings.IS_PRODUCTION = True
+# Each fake-data command, with the arguments that make it act.
+COMMANDS = {
+    'create_fake_data': ('--scenario=e2e',),
+    'create_users': ('2',),
+    'delete_fake_data': ('--confirm',),
+    'e2e_tokens': (),
+}
+# Commands of the project that touch no fake data, each with its reason.
+OTHER_COMMANDS = {'silk_garbage_collect': 'housekeeping of the profiler tables'}
 
-    with pytest.raises(CommandError) as exc:
-        call_command('create_fake_data', '--scenario=e2e')
 
-    assert 'refuses to run' in str(exc.value)
-
-
-@pytest.mark.django_db
-def test_delete_fake_data_refuses_a_production_environment(settings):
-    """Catches: a hand-typed --confirm wiping the users of a live database."""
-    settings.IS_PRODUCTION = True
-
-    with pytest.raises(CommandError) as exc:
-        call_command('delete_fake_data', '--confirm')
-
-    assert 'refuses to run' in str(exc.value)
+def declare(monkeypatch, environment):
+    if environment is None:
+        monkeypatch.delenv('DJANGO_ENV', raising=False)
+    else:
+        monkeypatch.setenv('DJANGO_ENV', environment)
 
 
 @pytest.mark.django_db
-def test_create_fake_data_names_the_database_it_refused(settings):
-    """The operator has to learn WHICH database was about to be written."""
-    settings.IS_PRODUCTION = True
+@pytest.mark.parametrize('environment', ['staging', 'production', '', None])
+@pytest.mark.parametrize('command', sorted(COMMANDS))
+def test_refuses_outside_development_and_writes_nothing(monkeypatch, command, environment):
+    """Catches: seeding or wiping the database of a published site, staging included, or of a box that says nothing."""
+    User.objects.create(email='keep@example.com')
+    declare(monkeypatch, environment)
 
-    with pytest.raises(CommandError) as exc:
-        call_command('create_fake_data', '--scenario=e2e')
+    with pytest.raises(CommandError) as refused:
+        call_command(command, *COMMANDS[command])
 
-    assert settings.DATABASES['default']['NAME'] in str(exc.value)
+    assert f'{command} refuses to run' in str(refused.value)
+    assert str(settings.DATABASES['default']['NAME']) in str(refused.value)
+    assert list(User.objects.values_list('email', flat=True)) == ['keep@example.com']
 
 
 @pytest.mark.django_db
-def test_delete_fake_data_still_demands_confirm_outside_production(settings):
-    """The pre-existing --confirm gate is not weakened by the new guard."""
-    settings.IS_PRODUCTION = False
+@pytest.mark.parametrize('environment', ['development', 'test'])
+def test_runs_in_development_and_test(monkeypatch, environment):
+    """Catches: a rule so tight that the suite that seeds its own database can no longer do it."""
+    declare(monkeypatch, environment)
+
+    call_command('create_fake_data', '--scenario=e2e')
+
+    assert User.objects.filter(email='owner@versiona.test').exists()
+
+
+@pytest.mark.django_db
+def test_allow_production_acts_on_purpose_and_reaches_the_steps(monkeypatch):
+    """Catches: the permission given to create_fake_data stopping at the step it calls."""
+    declare(monkeypatch, 'staging')
+
+    call_command('create_fake_data', '--users', '2', '--allow-production')
+
+    assert User.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_delete_fake_data_still_demands_confirm_in_development(monkeypatch):
+    """Catches: the new rule replacing the --confirm gate instead of adding to it."""
+    declare(monkeypatch, 'development')
 
     with pytest.raises(CommandError) as exc:
         call_command('delete_fake_data')
@@ -56,13 +82,14 @@ def test_delete_fake_data_still_demands_confirm_outside_production(settings):
     assert 'not confirmed' in str(exc.value)
 
 
-@pytest.mark.django_db
-def test_create_fake_data_runs_on_production_when_explicitly_allowed(settings):
-    """A deliberate staging refresh stays possible — the fleet does this."""
-    from django.contrib.auth import get_user_model
+def test_every_command_of_the_project_is_a_fake_data_one_or_says_why():
+    """Catches: a new command that writes fake data without the rule."""
+    guarded = {}
+    for path in Path(settings.BASE_DIR).glob('*/management/commands/*.py'):
+        if path.stem.startswith('_'):
+            continue
+        module = importlib.import_module(f'{path.parts[-4]}.management.commands.{path.stem}')
+        guarded[path.stem] = issubclass(module.Command, FakeDataCommand)
 
-    settings.IS_PRODUCTION = True
-
-    call_command('create_fake_data', '--scenario=e2e', '--allow-production')
-
-    assert get_user_model().objects.filter(email='owner@versiona.test').exists()
+    assert sorted(guarded) == sorted([*COMMANDS, *OTHER_COMMANDS])
+    assert sorted(name for name, is_guarded in guarded.items() if is_guarded) == sorted(COMMANDS)
